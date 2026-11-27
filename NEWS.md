@@ -1,3 +1,14 @@
+# vntrs 0.3.1
+
+* Now stops a local search with a warning if the objective function returns a
+  non-finite value at a point where its value is needed to approximate a
+  derivative.
+
+* Now also checks `time_limit` between the local searches of the initialization.
+
+* Now rejects bounds without feasible values (a `lower` bound of `Inf` or an
+  `upper` bound of `-Inf`).
+
 # vntrs 0.3.0
 
 * Reorganized optional arguments of `vntrs()`. 

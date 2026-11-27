@@ -33,7 +33,8 @@
 #' @param lower,upper \[`numeric(npar)` | `NULL`\]\cr
 #' Lower and upper bounds for the parameters. \code{NULL} represents no bound;
 #' use \code{-Inf} or \code{Inf} for individual unbounded parameters. Starting
-#' points and neighborhood points are restricted to these bounds.
+#' points and neighborhood points are restricted to these bounds. A lower bound
+#' must not exceed its upper bound.
 #'
 #' @param minimize \[`logical(1)`\]\cr
 #' If \code{TRUE}, minimize \code{f}; if \code{FALSE}, maximize it.
@@ -77,9 +78,11 @@
 #'
 #' @param neighborhoods \[`integer(1)`\]\cr
 #' Number of neighborhoods tried around the best solution found so far.
-#' Neighborhood \eqn{k} has scale \eqn{1.5^{k-1}}. The algorithm tries at most
-#' \code{neighborhoods} sizes without improvement. Whenever a better solution is
-#' found, it starts again with the first neighborhood.
+#' Neighborhood \eqn{k} has scale \eqn{1.5^{k-1}}, i.e., its trial points have
+#' a distance between \eqn{0.75 \cdot 1.5^{k-1}} and \eqn{1.5^{k-1}} from the
+#' best solution (before they are restricted to the bounds). The algorithm tries
+#' at most \code{neighborhoods} sizes without improvement. Whenever a better
+#' solution is found, it starts again with the first neighborhood.
 #'
 #' \strong{Recommendation:} Start with \code{5}; use more for broader global
 #' exploration at additional computational cost.
@@ -178,9 +181,11 @@
 #' more conservative.
 #'
 #' @param interruption_gradient_tolerance \[`numeric(1)`\]\cr
-#' Non-negative threshold for the relative or absolute (depending on
-#' \code{scale}) (projected; to deal with parameter bounds) gradient norm used
-#' by the premature-interruption rule. Once an optimum is known, objective-value
+#' Non-negative threshold for the gradient norm used by the
+#' premature-interruption rule. With \code{scale = "relative"}, this is the
+#' gradient measure described for \code{gradient_tolerance}, while with
+#' \code{scale = "absolute"}, it is the Euclidean norm of the gradient (which
+#' is not projected here). Once an optimum is known, objective-value
 #' checks controlled by \code{inferior_tolerance} are considered only when the
 #' current gradient norm is no greater than this value. This indicates that the
 #' local search is approaching a stationary point and is therefore unlikely to
@@ -200,6 +205,13 @@
 #' parameter bounds) gradient is no greater than \code{gradient_tolerance}.
 #' Additional curvature checks are used to avoid accepting saddle points.
 #'
+#' Here, a component of the projected gradient \eqn{g} is set to zero if the
+#' parameter is on a bound and a step that improves the objective in this
+#' parameter would leave the bounds. With \code{scale = "absolute"}, the
+#' Euclidean norm of \eqn{g} is compared with the tolerance, while with
+#' \code{scale = "relative"}, this is
+#' \eqn{\max_i |g_i| \max(1, |x_i|) / \max(1, |f(x)|)}.
+#'
 #' \strong{Recommendation:} Start with \code{1e-6}; increase it for noisy
 #' objectives or when faster, less precise local searches are sufficient;
 #' decrease it for smooth objectives with reliable derivatives
@@ -208,7 +220,9 @@
 #' @param time_limit \[`numeric(1)` | `NULL`\]\cr
 #' Optional approximate time limit in seconds. It is checked between local
 #' searches, so a running objective evaluation or local search is not interrupted
-#' and the elapsed time may exceed the limit.
+#' and the elapsed time may exceed the limit. If the limit is reached, the
+#' algorithm returns the optima found before that point with a warning, or
+#' \code{NULL} if none have been found.
 #'
 #' @param evaluation_limit \[`integer(1)` | `NULL`\]\cr
 #' Optional maximum number of calls to \code{f}. The limit includes evaluations
@@ -221,8 +235,15 @@
 #' If \code{TRUE}, suppress progress messages. Warnings are still emitted.
 #'
 #' @return
-#' A \code{data.frame} summarizing the identified optima, ordered from best to
-#' worst by objective value, or \code{NULL} if none could be determined.
+#' A \code{data.frame} with one row for each identified optimum, ordered from
+#' best to worst by objective value, or \code{NULL} (with a warning) if none
+#' could be determined. The columns are
+#'
+#' - \code{p1}, ..., \code{p<npar>} for the parameter values,
+#' - \code{value} for the objective value,
+#' - and \code{global}, which is \code{TRUE} for the optima with the best
+#'   objective value among the identified ones (up to a numerical tolerance)
+#'   and \code{FALSE} for the others.
 #'
 #' @export
 #'
@@ -300,6 +321,9 @@ vntrs <- function(
     )
   }
   upper <- as.numeric(upper)
+  if (any(lower == Inf) || any(upper == -Inf)) {
+    stop("Please ensure 'lower' < Inf and 'upper' > -Inf.", call. = FALSE)
+  }
   invalid_bounds <- is.finite(lower) & is.finite(upper) & lower > upper
   if (any(invalid_bounds)) {
     stop("Please ensure 'lower' <= 'upper'.", call. = FALSE)
@@ -398,14 +422,17 @@ vntrs <- function(
   }
   has_evaluation_limit <- !is.null(evaluation_limit)
   if (has_evaluation_limit) {
+    exceeds_integer_max <- checkmate::test_number(
+      evaluation_limit, lower = .Machine$integer.max + 1
+    )
+    if (exceeds_integer_max) {
+      stop("Please ensure 'evaluation_limit' is at most .Machine$integer.max.",
+           call. = FALSE)
+    }
     oeli::input_check_response(
       check = checkmate::check_count(evaluation_limit, positive = TRUE),
       var_name = "evaluation_limit"
     )
-    if (evaluation_limit > .Machine$integer.max) {
-      stop("Please ensure 'evaluation_limit' is at most .Machine$integer.max.",
-           call. = FALSE)
-    }
     evaluation_limit <- as.integer(evaluation_limit)
   } else {
     evaluation_limit <- 0L

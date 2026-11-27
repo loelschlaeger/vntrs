@@ -49,7 +49,8 @@ The length of the parameter vector passed to \code{f}.}
 \item{lower, upper}{[\code{numeric(npar)} | \code{NULL}]\cr
 Lower and upper bounds for the parameters. \code{NULL} represents no bound;
 use \code{-Inf} or \code{Inf} for individual unbounded parameters. Starting
-points and neighborhood points are restricted to these bounds.}
+points and neighborhood points are restricted to these bounds. A lower bound
+must not exceed its upper bound.}
 
 \item{minimize}{[\code{logical(1)}]\cr
 If \code{TRUE}, minimize \code{f}; if \code{FALSE}, maximize it.}
@@ -93,9 +94,11 @@ initialization searches stop before reaching an optimum.}
 
 \item{neighborhoods}{[\code{integer(1)}]\cr
 Number of neighborhoods tried around the best solution found so far.
-Neighborhood \eqn{k} has scale \eqn{1.5^{k-1}}. The algorithm tries at most
-\code{neighborhoods} sizes without improvement. Whenever a better solution is
-found, it starts again with the first neighborhood.
+Neighborhood \eqn{k} has scale \eqn{1.5^{k-1}}, i.e., its trial points have
+a distance between \eqn{0.75 \cdot 1.5^{k-1}} and \eqn{1.5^{k-1}} from the
+best solution (before they are restricted to the bounds). The algorithm tries
+at most \code{neighborhoods} sizes without improvement. Whenever a better
+solution is found, it starts again with the first neighborhood.
 
 \strong{Recommendation:} Start with \code{5}; use more for broader global
 exploration at additional computational cost.}
@@ -194,9 +197,11 @@ the value to stop inferior searches earlier; increase it to make interruption
 more conservative.}
 
 \item{interruption_gradient_tolerance}{[\code{numeric(1)}]\cr
-Non-negative threshold for the relative or absolute (depending on
-\code{scale}) (projected; to deal with parameter bounds) gradient norm used
-by the premature-interruption rule. Once an optimum is known, objective-value
+Non-negative threshold for the gradient norm used by the
+premature-interruption rule. With \code{scale = "relative"}, this is the
+gradient measure described for \code{gradient_tolerance}, while with
+\code{scale = "absolute"}, it is the Euclidean norm of the gradient (which
+is not projected here). Once an optimum is known, objective-value
 checks controlled by \code{inferior_tolerance} are considered only when the
 current gradient norm is no greater than this value. This indicates that the
 local search is approaching a stationary point and is therefore unlikely to
@@ -216,6 +221,13 @@ relative or absolute (depending on \code{scale}) (projected; to deal with
 parameter bounds) gradient is no greater than \code{gradient_tolerance}.
 Additional curvature checks are used to avoid accepting saddle points.
 
+Here, a component of the projected gradient \eqn{g} is set to zero if the
+parameter is on a bound and a step that improves the objective in this
+parameter would leave the bounds. With \code{scale = "absolute"}, the
+Euclidean norm of \eqn{g} is compared with the tolerance, while with
+\code{scale = "relative"}, this is
+\eqn{\max_i |g_i| \max(1, |x_i|) / \max(1, |f(x)|)}.
+
 \strong{Recommendation:} Start with \code{1e-6}; increase it for noisy
 objectives or when faster, less precise local searches are sufficient;
 decrease it for smooth objectives with reliable derivatives
@@ -224,7 +236,9 @@ when greater local accuracy is required.}
 \item{time_limit}{[\code{numeric(1)} | \code{NULL}]\cr
 Optional approximate time limit in seconds. It is checked between local
 searches, so a running objective evaluation or local search is not interrupted
-and the elapsed time may exceed the limit.}
+and the elapsed time may exceed the limit. If the limit is reached, the
+algorithm returns the optima found before that point with a warning, or
+\code{NULL} if none have been found.}
 
 \item{evaluation_limit}{[\code{integer(1)} | \code{NULL}]\cr
 Optional maximum number of calls to \code{f}. The limit includes evaluations
@@ -237,8 +251,16 @@ or \code{NULL} if none have been found.}
 If \code{TRUE}, suppress progress messages. Warnings are still emitted.}
 }
 \value{
-A \code{data.frame} summarizing the identified optima, ordered from best to
-worst by objective value, or \code{NULL} if none could be determined.
+A \code{data.frame} with one row for each identified optimum, ordered from
+best to worst by objective value, or \code{NULL} (with a warning) if none
+could be determined. The columns are
+\itemize{
+\item \code{p1}, ..., \code{p<npar>} for the parameter values,
+\item \code{value} for the objective value,
+\item and \code{global}, which is \code{TRUE} for the optima with the best
+objective value among the identified ones (up to a numerical tolerance)
+and \code{FALSE} for the others.
+}
 }
 \description{
 Run the variable neighborhood trust region search algorithm. Features:

@@ -9,6 +9,13 @@ namespace vntrs {
 
 struct EvaluationLimitReached {};
 
+// Same R error as from Rcpp::stop() if not caught
+class NonFiniteObjective : public Rcpp::exception {
+public:
+  explicit NonFiniteObjective(const char* message)
+    : Rcpp::exception(message) {}
+};
+
 struct EvaluationCounter {
   bool limited;
   int limit;
@@ -67,7 +74,9 @@ inline double extract_scalar(SEXP x, const char* field,
   }
   double value = Rcpp::as<double>(x);
   if (require_finite && !R_finite(value)) {
-    Rcpp::stop("Function 'f' must return finite '%s'.", field);
+    throw NonFiniteObjective(
+      tfm::format("Function 'f' must return finite '%s'.", field).c_str()
+    );
   }
   return value;
 }

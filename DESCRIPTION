@@ -1,6 +1,6 @@
 Package: vntrs
 Title: Variable Neighborhood Trust Region Search
-Version: 0.3.0
+Version: 0.3.1
 Authors@R:
     person(given = "Lennart",
            family = "Oelschl\U00E4ger",
@@ -31,4 +31,4 @@ LinkingTo:
 Suggests:
     testthat (>= 3.0.0)
 Config/testthat/edition: 3
-Config/roxygen2/version: 8.0.0
+Config/roxygen2/version: 8.1.0

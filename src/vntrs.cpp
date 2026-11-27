@@ -402,6 +402,31 @@ List trust_region_cpp(
     double initial_delta = -1.0
 );
 
+typedef std::chrono::steady_clock::time_point TimePoint;
+
+static bool time_limit_reached(const Controls& controls,
+                               const TimePoint& start_time) {
+  if (!controls.has_time_limit) {
+    return false;
+  }
+  auto now = std::chrono::steady_clock::now();
+  double elapsed = std::chrono::duration<double>(now - start_time).count();
+  return elapsed > controls.time_limit;
+}
+
+struct SearchStatus {
+  bool warned_nonfinite = false;
+  bool initialization_cut_short = false;
+};
+
+static List no_local_optimum(int npar) {
+  return List::create(
+    Named("success") = false,
+    Named("value") = NA_REAL,
+    Named("argument") = NumericVector(npar, NA_REAL)
+  );
+}
+
 static List run_local(
     Function f,
     const arma::vec& parinit,
@@ -416,11 +441,7 @@ static List run_local(
     controls.par_upper, /*allow_nonfinite=*/true
   );
   if (!std::isfinite(start.value)) {
-    return List::create(
-      Named("success") = false,
-      Named("value") = NA_REAL,
-      Named("argument") = NumericVector(storage.npar, NA_REAL)
-    );
+    return no_local_optimum(storage.npar);
   }
   arma::vec current = parinit;
   int remaining = std::max(1, iteration_limit);
@@ -492,12 +513,7 @@ static List run_local(
           current, as<double>(last["value"]),
           as<arma::vec>(last["gradient"]), storage, minimize,
           controls, quiet, controls.collect_all_optima)) {
-      NumericVector arg_out(storage.npar, NA_REAL);
-      return List::create(
-        Named("success") = false,
-        Named("value") = NA_REAL,
-        Named("argument") = arg_out
-      );
+      return no_local_optimum(storage.npar);
     }
   }
 
@@ -518,6 +534,34 @@ static List run_local(
     Named("model") = last["model"],
     Named("radius") = last["radius"]
   );
+}
+
+static List run_local_if_finite(
+    Function f,
+    const arma::vec& parinit,
+    bool minimize,
+    const Controls& controls,
+    OptimaStorage& storage,
+    bool quiet,
+    int iteration_limit,
+    SearchStatus& status
+) {
+  try {
+    return run_local(
+      f, parinit, minimize, controls, storage, quiet, iteration_limit
+    );
+  } catch (const vntrs::NonFiniteObjective&) {
+    if (!quiet) {
+      Rcpp::Rcout << " [objective not finite]";
+    }
+    if (!status.warned_nonfinite) {
+      warning(
+        "Stopped at least one local search because function 'f' returned a non-finite value."
+      );
+      status.warned_nonfinite = true;
+    }
+    return no_local_optimum(storage.npar);
+  }
 }
 
 static std::vector<arma::vec> select_neighbors(
@@ -633,7 +677,8 @@ static arma::vec repair_start(Function f, arma::vec point,
 
 static List initialize_search(
     Function f, int npar, bool minimize, const Controls& controls,
-    OptimaStorage& storage, bool quiet
+    OptimaStorage& storage, bool quiet, const TimePoint& start_time,
+    SearchStatus& status
 ) {
   std::vector<List> results;
   results.reserve(controls.init_runs);
@@ -643,6 +688,13 @@ static List initialize_search(
   }
 
   for (int run = 0; run < controls.init_runs; ++run) {
+    if (run > 0 && time_limit_reached(controls, start_time)) {
+      status.initialization_cut_short = true;
+      if (!quiet) {
+        Rcpp::Rcout << "* Skip the other runs, because time limit is reached.\n";
+      }
+      break;
+    }
     arma::vec start = repair_start(
       f, generate_start(npar, controls), controls
     );
@@ -650,14 +702,15 @@ static List initialize_search(
       Rcpp::Rcout << "** Run " << (run + 1);
     }
     auto run_start = std::chrono::steady_clock::now();
-    List local = run_local(
+    List local = run_local_if_finite(
       f,
       start,
       minimize,
       controls,
       storage,
       quiet,
-      controls.init_iterlim
+      controls.init_iterlim,
+      status
     );
     auto run_end = std::chrono::steady_clock::now();
     double duration = std::chrono::duration<double>(run_end - run_start).count();
@@ -732,37 +785,43 @@ static List initialize_search(
     );
   }
 
-  if (!quiet) {
-    Rcpp::Rcout << "* Continue the best run " << (best_index + 1) << ".";
-  }
-
-  arma::vec restart = best_argument;
-  if (!restart.is_finite()) {
-    restart = repair_start(f, generate_start(npar, controls), controls);
-  }
-  List extended = run_local(
-    f, restart, minimize, controls, storage, quiet, controls.iterlim
-  );
-  bool extended_success = as<bool>(extended["success"]);
-  arma::vec ext_argument = as<arma::vec>(extended["argument"]);
-  double ext_value = as<double>(extended["value"]);
-  if (extended_success && ext_argument.is_finite() && std::isfinite(ext_value)) {
+  if (time_limit_reached(controls, start_time)) {
+    status.initialization_cut_short = true;
+  } else {
     if (!quiet) {
-      Rcpp::Rcout << " [found optimum]\n";
+      Rcpp::Rcout << "* Continue the best run " << (best_index + 1) << ".";
     }
-    if (storage.unique(
-          ext_argument, controls.tolerance, controls.relative_scale)) {
-      arma::mat ext_model = as<arma::mat>(extended["model"]);
-      storage.append(ext_argument, ext_value, ext_model);
-    }
-    return List::create(
-      Named("success") = true,
-      Named("x_best") = wrap(ext_argument)
-    );
-  }
 
-  if (!quiet) {
-    Rcpp::Rcout << " [failed]\n";
+    arma::vec restart = best_argument;
+    if (!restart.is_finite()) {
+      restart = repair_start(f, generate_start(npar, controls), controls);
+    }
+    List extended = run_local_if_finite(
+      f, restart, minimize, controls, storage, quiet, controls.iterlim,
+      status
+    );
+    bool extended_success = as<bool>(extended["success"]);
+    arma::vec ext_argument = as<arma::vec>(extended["argument"]);
+    double ext_value = as<double>(extended["value"]);
+    if (extended_success && ext_argument.is_finite() &&
+        std::isfinite(ext_value)) {
+      if (!quiet) {
+        Rcpp::Rcout << " [found optimum]\n";
+      }
+      if (storage.unique(
+            ext_argument, controls.tolerance, controls.relative_scale)) {
+        arma::mat ext_model = as<arma::mat>(extended["model"]);
+        storage.append(ext_argument, ext_value, ext_model);
+      }
+      return List::create(
+        Named("success") = true,
+        Named("x_best") = wrap(ext_argument)
+      );
+    }
+
+    if (!quiet) {
+      Rcpp::Rcout << " [failed]\n";
+    }
   }
 
   if (!storage.empty()) {
@@ -850,9 +909,12 @@ SEXP vntrs_cpp(
     Rcpp::Rcout << "Initialize VNTRS.\n";
   }
   bool evaluation_limit_reached = false;
+  SearchStatus status;
   List init;
   try {
-    init = initialize_search(f, npar, minimize, controls, storage, quiet);
+    init = initialize_search(
+      f, npar, minimize, controls, storage, quiet, start_time, status
+    );
   } catch (const vntrs::EvaluationLimitReached&) {
     evaluation_limit_reached = true;
   }
@@ -869,6 +931,9 @@ SEXP vntrs_cpp(
     bool init_success = as<bool>(init["success"]);
     x_best = as<arma::vec>(init["x_best"]);
     if (!init_success || !x_best.is_finite()) {
+      if (status.initialization_cut_short) {
+        warning("Stopped early because 'time_limit' was reached.");
+      }
       warning("No optima found.");
       return R_NilValue;
     }
@@ -894,14 +959,10 @@ SEXP vntrs_cpp(
     );
 
     for (std::size_t j = 0; j < neighbors.size(); ++j) {
-      if (controls.has_time_limit) {
-        auto now = std::chrono::steady_clock::now();
-        double elapsed = std::chrono::duration<double>(now - start_time).count();
-        if (elapsed > controls.time_limit) {
-          warning("Stopped early because 'time_limit' was reached.");
-          stop_loop = true;
-          break;
-        }
+      if (time_limit_reached(controls, start_time)) {
+        warning("Stopped early because 'time_limit' was reached.");
+        stop_loop = true;
+        break;
       }
 
       if (!quiet) {
@@ -911,8 +972,9 @@ SEXP vntrs_cpp(
       auto neighbor_start = std::chrono::steady_clock::now();
       List local;
       try {
-        local = run_local(
-          f, neighbors[j], minimize, controls, storage, quiet, controls.iterlim
+        local = run_local_if_finite(
+          f, neighbors[j], minimize, controls, storage, quiet,
+          controls.iterlim, status
         );
       } catch (const vntrs::EvaluationLimitReached&) {
         evaluation_limit_reached = true;
