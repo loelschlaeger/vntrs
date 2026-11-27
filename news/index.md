@@ -2,6 +2,8 @@
 
 ## vntrs 0.3.1
 
+CRAN release: 2026-11-27
+
 - Now stops a local search with a warning if the objective function
   returns a non-finite value at a point where its value is needed to
   approximate a derivative.
