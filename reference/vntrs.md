@@ -73,7 +73,8 @@ vntrs(
   \[`numeric(npar)` \| `NULL`\]  
   Lower and upper bounds for the parameters. `NULL` represents no bound;
   use `-Inf` or `Inf` for individual unbounded parameters. Starting
-  points and neighborhood points are restricted to these bounds.
+  points and neighborhood points are restricted to these bounds. A lower
+  bound must not exceed its upper bound.
 
 - minimize:
 
@@ -128,9 +129,12 @@ vntrs(
 
   \[`integer(1)`\]  
   Number of neighborhoods tried around the best solution found so far.
-  Neighborhood \\k\\ has scale \\1.5^{k-1}\\. The algorithm tries at
-  most `neighborhoods` sizes without improvement. Whenever a better
-  solution is found, it starts again with the first neighborhood.
+  Neighborhood \\k\\ has scale \\1.5^{k-1}\\, i.e., its trial points
+  have a distance between \\0.75 \cdot 1.5^{k-1}\\ and \\1.5^{k-1}\\
+  from the best solution (before they are restricted to the bounds). The
+  algorithm tries at most `neighborhoods` sizes without improvement.
+  Whenever a better solution is found, it starts again with the first
+  neighborhood.
 
   **Recommendation:** Start with `5`; use more for broader global
   exploration at additional computational cost.
@@ -245,14 +249,15 @@ vntrs(
 - interruption_gradient_tolerance:
 
   \[`numeric(1)`\]  
-  Non-negative threshold for the relative or absolute (depending on
-  `scale`) (projected; to deal with parameter bounds) gradient norm used
-  by the premature-interruption rule. Once an optimum is known,
-  objective-value checks controlled by `inferior_tolerance` are
-  considered only when the current gradient norm is no greater than this
-  value. This indicates that the local search is approaching a
-  stationary point and is therefore unlikely to leave the current
-  region.
+  Non-negative threshold for the gradient norm used by the
+  premature-interruption rule. With `scale = "relative"`, this is the
+  gradient measure described for `gradient_tolerance`, while with
+  `scale = "absolute"`, it is the Euclidean norm of the gradient (which
+  is not projected here). Once an optimum is known, objective-value
+  checks controlled by `inferior_tolerance` are considered only when the
+  current gradient norm is no greater than this value. This indicates
+  that the local search is approaching a stationary point and is
+  therefore unlikely to leave the current region.
 
   Setting `collect_all = TRUE` disables the interruption rules, so
   `interruption_gradient_tolerance` then has no effect.
@@ -271,6 +276,13 @@ vntrs(
   `gradient_tolerance`. Additional curvature checks are used to avoid
   accepting saddle points.
 
+  Here, a component of the projected gradient \\g\\ is set to zero if
+  the parameter is on a bound and a step that improves the objective in
+  this parameter would leave the bounds. With `scale = "absolute"`, the
+  Euclidean norm of \\g\\ is compared with the tolerance, while with
+  `scale = "relative"`, this is \\\max_i \|g_i\| \max(1, \|x_i\|) /
+  \max(1, \|f(x)\|)\\.
+
   **Recommendation:** Start with `1e-6`; increase it for noisy
   objectives or when faster, less precise local searches are sufficient;
   decrease it for smooth objectives with reliable derivatives when
@@ -281,7 +293,9 @@ vntrs(
   \[`numeric(1)` \| `NULL`\]  
   Optional approximate time limit in seconds. It is checked between
   local searches, so a running objective evaluation or local search is
-  not interrupted and the elapsed time may exceed the limit.
+  not interrupted and the elapsed time may exceed the limit. If the
+  limit is reached, the algorithm returns the optima found before that
+  point with a warning, or `NULL` if none have been found.
 
 - evaluation_limit:
 
@@ -299,8 +313,17 @@ vntrs(
 
 ## Value
 
-A `data.frame` summarizing the identified optima, ordered from best to
-worst by objective value, or `NULL` if none could be determined.
+A `data.frame` with one row for each identified optimum, ordered from
+best to worst by objective value, or `NULL` (with a warning) if none
+could be determined. The columns are
+
+- `p1`, ..., `p<npar>` for the parameter values,
+
+- `value` for the objective value,
+
+- and `global`, which is `TRUE` for the optima with the best objective
+  value among the identified ones (up to a numerical tolerance) and
+  `FALSE` for the others.
 
 ## References
 
@@ -315,7 +338,7 @@ set.seed(1)
 rosenbrock <- function(x) 100 * (x[2] - x[1]^2)^2 + (1 - x[1])^2
 vntrs(f = rosenbrock, npar = 2)
 #>   p1 p2        value global
-#> 1  1  1 1.681733e-16   TRUE
+#> 1  1  1 1.681734e-16   TRUE
 
 ### Example 2: Six-hump camel function; two global minima; four local minima
 set.seed(1)

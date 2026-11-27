@@ -37,7 +37,7 @@ set.seed(1)
 rosenbrock <- function(x) 100 * (x[2] - x[1]^2)^2 + (1 - x[1])^2
 vntrs(f = rosenbrock, npar = 2)
 #>   p1 p2        value global
-#> 1  1  1 1.681733e-16   TRUE
+#> 1  1  1 1.681734e-16   TRUE
 
 ### Example 2: Six-hump camel function; two global minima; four local minima
 set.seed(1)
